@@ -6,6 +6,8 @@
 
 A Windows desktop app for the AVR-2807. The command catalog follows [Denon’s RS-232C control protocol v4.7](https://downloads.denon.com/documentmaster/us/avr-2807serialprotocol.pdf), pages 5–13, with receiver responses described on pages 14–22.
 
+This is an independent project and is not affiliated with, endorsed by, or supported by Denon. The Denon name and AVR-2807 model number are used to identify the receiver this app is designed for.
+
 ## Start the app
 
 Open `Denon2807.exe` from the published Windows x64 folder. This build uses the .NET 9 Desktop Runtime. To build and run from source with the .NET 9 SDK, use `dotnet run --project Denon2807.csproj`.
@@ -39,3 +41,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -o .\bin\publish
 ```
 
 The self-check exercises command encoding, volume values, tuner formatting, catalog coverage spot checks and a demo exchange.
+
+## Licence
+
+The project code is released under the [MIT License](LICENSE).
