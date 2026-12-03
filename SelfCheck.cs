@@ -1,0 +1,36 @@
+using System.Text;
+
+namespace Denon2807;
+
+internal static class SelfCheck
+{
+    public static void Run()
+    {
+        var controls = Catalog.Sections.SelectMany(page => page.Controls).ToArray();
+        var commands = controls.SelectMany(control => control.Choices.Select(choice => choice.Wire)
+            .Concat(control.Query is { } query ? [query] : [])).ToHashSet();
+        foreach (var command in commands)
+            Require(Encoding.ASCII.GetString(ReceiverLink.Encode(command)) == command + "\r", command);
+        foreach (var required in new[] { "MV795", "CVSW 00", "Z2MU?", "SICDR/TAPE", "MSUSER1 MEMORY",
+                     "PSROOM EQ:FRONT", "PSDELAY 200", "TPMEMORY", "IPA", "SSMEN ON", "SYPANEL+V LOCK ON" })
+            Require(commands.Contains(required), required);
+        Require(!commands.Any(command => command.StartsWith("Z3")), "AVR-2807 has no Zone 3");
+        Require(Catalog.Tune(101.5m, "FM") == "TF010150", "FM wire format");
+        Require(Catalog.Tune(1050, "AM") == "TF105000", "AM wire format");
+        Require(Catalog.Tune(1, "XM") == "TFXM001", "XM wire format");
+        Require(ReceiverWindow.Volume("795") == $"{-0.5:0.0} dB", "Half-step volume decoding");
+        Require(ReceiverWindow.Volume("99") == "minimum", "Minimum volume decoding");
+
+        using var demo = new ReceiverLink(null);
+        var events = new List<string>();
+        demo.Traffic += (direction, frame) => { if (direction == "RX") events.Add(frame); };
+        demo.Send("SICD").GetAwaiter().GetResult();
+        demo.Send("SI?").GetAwaiter().GetResult();
+        Require(events.SequenceEqual(new[] { "SICD", "SICD" }), "Demo source set and query");
+    }
+
+    private static void Require(bool condition, string description)
+    {
+        if (!condition) throw new InvalidOperationException($"Check failed: {description}");
+    }
+}
