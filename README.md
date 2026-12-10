@@ -16,6 +16,14 @@ Connect the receiver’s rear RS-232C socket to a PC serial port or USB-to-RS-23
 
 **Try demo** lets you navigate the UI without hardware. It simulates common status and controls. Other commands can be sent to the demo log for inspection.
 
+## Control it from a phone
+
+The app automatically starts a private web controller on port 2807. Connect or start **Try demo**, then use **Copy phone URL** and open that address on a phone connected to the same home network. The page has receiver and main-zone power, input, volume and mute controls, plus Zone 2 controls and live status.
+
+The long key in the URL is generated on first run and prevents devices without the complete URL from sending commands. Treat the URL like a password. It remains the same on that PC so the page can be bookmarked. The controller is plain HTTP for use on a trusted local network; it is not intended to be exposed to the internet or configured with router port forwarding.
+
+Windows may ask whether to allow network access the first time the app starts. Allow access on **Private networks** so a phone on the same Wi-Fi can connect. If the PC changes network or IP address, restart the app to refresh the displayed URL.
+
 ## Screens
 
 | Screen | Controls |

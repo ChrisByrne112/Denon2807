@@ -1,4 +1,5 @@
 using System.Text;
+using System.Net.Http.Json;
 
 namespace Denon2807;
 
@@ -27,6 +28,29 @@ internal static class SelfCheck
         demo.Send("SICD").GetAwaiter().GetResult();
         demo.Send("SI?").GetAwaiter().GetResult();
         Require(events.SequenceEqual(new[] { "SICD", "SICD" }), "Demo source set and query");
+    }
+
+    public static async Task RunWeb()
+    {
+        var status = new RemoteSnapshot(false, "Test", "—", "—", "—", "—", "—", "—", "—", "—", "—", "—");
+        string? receivedCommand = null;
+        using var server = new WebRemoteServer(() => Task.FromResult(status), command =>
+        {
+            receivedCommand = command;
+            return Task.CompletedTask;
+        }, () => Task.CompletedTask);
+        await server.StartAsync();
+        using var client = new HttpClient();
+        var page = await client.GetStringAsync("http://127.0.0.1:2807/");
+        Require(page.Contains("Denon AVR-2807", StringComparison.Ordinal), "Phone page is served");
+        var unauthorised = await client.GetAsync("http://127.0.0.1:2807/api/status");
+        Require(unauthorised.StatusCode == System.Net.HttpStatusCode.Unauthorized, "Phone API requires its access key");
+        client.DefaultRequestHeaders.Add("X-Denon-Key", server.AccessKey);
+        var authorised = await client.GetAsync("http://127.0.0.1:2807/api/status");
+        Require(authorised.IsSuccessStatusCode, "Phone API accepts its access key");
+        var commandResult = await client.PostAsJsonAsync("http://127.0.0.1:2807/api/command", new { command = "MVUP" });
+        Require(commandResult.IsSuccessStatusCode && receivedCommand == "MVUP", "Phone API sends allowed commands");
+        Console.WriteLine("Web server check passed.");
     }
 
     private static void Require(bool condition, string description)

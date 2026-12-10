@@ -13,6 +13,11 @@ internal static class Program
             SelfCheck.Run();
             return;
         }
+        if (args.Contains("--web-check"))
+        {
+            SelfCheck.RunWeb().GetAwaiter().GetResult();
+            return;
+        }
         ApplicationConfiguration.Initialize();
         Application.Run(new ReceiverWindow());
     }
@@ -29,6 +34,8 @@ internal sealed class ReceiverWindow : Form
     private readonly Button demo = new() { Text = "Try demo", AutoSize = true };
     private readonly Button scan = new() { Text = "Find ports", AutoSize = true };
     private readonly Label connection = new() { Text = "Disconnected", AutoSize = true, Margin = new(14, 9, 0, 0) };
+    private readonly Label webAddress = new() { Text = "Starting phone control…", AutoSize = true, Margin = new(14, 9, 0, 0) };
+    private readonly Button copyWebAddress = new() { Text = "Copy phone URL", AutoSize = true, Enabled = false };
     private readonly CheckBox poll = new() { Text = "Poll every 10 seconds", AutoSize = true, Margin = new(14, 8, 0, 0) };
     private readonly Label mainStatus = new() { AutoSize = true, ForeColor = Color.White };
     private readonly Label zoneStatus = new() { AutoSize = true, ForeColor = Color.White };
@@ -39,6 +46,7 @@ internal sealed class ReceiverWindow : Form
     private readonly Dictionary<string, string> state = [];
     private readonly List<Button> sendButtons = [];
     private ReceiverLink? link;
+    private WebRemoteServer? webServer;
     private bool simulation;
     private bool refreshing;
     private bool busy;
@@ -53,9 +61,9 @@ internal sealed class ReceiverWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new(14) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new(14) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (var i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(layout);
@@ -67,6 +75,7 @@ internal sealed class ReceiverWindow : Form
         var toolbar = Flow();
         toolbar.Controls.AddRange([ports, scan, connect, demo, connection, poll]);
         layout.Controls.Add(toolbar);
+        layout.Controls.Add(Flow(copyWebAddress, webAddress));
 
         var status = new FlowLayoutPanel
         {
@@ -84,7 +93,7 @@ internal sealed class ReceiverWindow : Form
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 202));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Controls.Add(workspace, 0, 3);
+        layout.Controls.Add(workspace, 0, 4);
 
         var navigation = new ListBox
         {
@@ -165,9 +174,84 @@ internal sealed class ReceiverWindow : Form
         ports.SelectedIndexChanged += (_, _) => UpdateEnabled();
         poll.CheckedChanged += (_, _) => timer.Enabled = poll.Checked && link is not null;
         timer.Tick += async (_, _) => await RefreshStatus();
+        copyWebAddress.Click += (_, _) =>
+        {
+            if (webServer is { PhoneUrl: { } url }) Clipboard.SetText(url);
+        };
         FindPorts();
         UpdateStatus();
-        FormClosing += (_, _) => CloseLink();
+        Shown += async (_, _) => await StartWebServer();
+        FormClosing += (_, _) =>
+        {
+            CloseLink();
+            webServer?.Dispose();
+        };
+    }
+
+    private async Task StartWebServer()
+    {
+        try
+        {
+            webServer = new WebRemoteServer(WebSnapshot, SendFromWeb, RefreshFromWeb);
+            await webServer.StartAsync();
+            webAddress.Text = webServer.PhoneUrl;
+            copyWebAddress.Enabled = true;
+        }
+        catch (Exception ex)
+        {
+            webAddress.Text = "Phone control unavailable";
+            ShowError($"Could not start phone control: {ex.Message}");
+        }
+    }
+
+    private Task<RemoteSnapshot> WebSnapshot() => OnUi(() => new RemoteSnapshot(
+        link is not null,
+        simulation ? "Demo mode" : link is null ? "Disconnected" : $"{ports.SelectedItem}",
+        state.GetValueOrDefault("PW", "—"),
+        state.GetValueOrDefault("ZM", "—"),
+        state.GetValueOrDefault("SI", "—"),
+        state.GetValueOrDefault("MV", "—"),
+        state.GetValueOrDefault("MU", "—"),
+        state.GetValueOrDefault("MS", "—"),
+        state.GetValueOrDefault("Z2 power", "—"),
+        state.GetValueOrDefault("Z2 input", "—"),
+        state.GetValueOrDefault("Z2 volume", "—"),
+        state.GetValueOrDefault("Z2 mute", "—")));
+
+    private Task SendFromWeb(string command) => OnUi(async () =>
+    {
+        if (link is null) throw new InvalidOperationException("Connect the receiver or start demo mode on the PC first.");
+        if (busy || refreshing) throw new InvalidOperationException("The receiver is busy. Try again in a moment.");
+        await Send(command);
+    });
+
+    private Task RefreshFromWeb() => OnUi(async () =>
+    {
+        if (link is null) throw new InvalidOperationException("Connect the receiver or start demo mode on the PC first.");
+        if (busy || refreshing) return;
+        await RefreshStatus();
+    });
+
+    private Task OnUi(Func<Task> action)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvoke(new Action(async () =>
+        {
+            try { await action(); completion.SetResult(); }
+            catch (Exception ex) { completion.SetException(ex); }
+        }));
+        return completion.Task;
+    }
+
+    private Task<T> OnUi<T>(Func<T> action)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvoke(new Action(() =>
+        {
+            try { completion.SetResult(action()); }
+            catch (Exception ex) { completion.SetException(ex); }
+        }));
+        return completion.Task;
     }
 
     private static Control CreatePage(string title, out Panel content)
