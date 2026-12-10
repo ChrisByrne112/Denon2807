@@ -1,9 +1,5 @@
 # Denon AVR-2807 Controller
 
-> **Work in progress, not yet tested**
->
-> The app builds and passes its software self-check. It has yet to be tested with a physical AVR-2807 or a live RS-232 connection, so receiver compatibility and command behaviour are unverified. **Try demo** to explore the controls without hardware.
-
 A Windows desktop app for the AVR-2807. The command catalog follows [Denon’s RS-232C control protocol v4.7](https://downloads.denon.com/documentmaster/us/avr-2807serialprotocol.pdf), pages 5–13, with receiver responses described on pages 14–22.
 
 This is an independent project and is not affiliated with, endorsed by, or supported by Denon. The Denon name and AVR-2807 model number are used to identify the receiver this app is designed for.
