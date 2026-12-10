@@ -25,7 +25,6 @@ internal static class Program
 
 internal sealed class ReceiverWindow : Form
 {
-    private static readonly string[] StatusQueries = ["PW?", "ZM?", "SI?", "MV?", "MU?", "MS?", "Z2?", "Z2MU?"];
     private static readonly Color Accent = Color.FromArgb(18, 100, 113);
     private static readonly Color Ink = Color.FromArgb(23, 47, 59);
     private static readonly Color Sidebar = Color.FromArgb(225, 235, 240);
@@ -43,7 +42,7 @@ internal sealed class ReceiverWindow : Form
     private readonly Label reply = new() { AutoSize = true, ForeColor = Accent, Margin = new(0, 6, 0, 0) };
     private readonly RichTextBox log = new() { ReadOnly = true, Dock = DockStyle.Fill, Font = new("Consolas", 10), BackColor = Color.White };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 10_000 };
-    private readonly Dictionary<string, string> state = [];
+    private readonly ReceiverStatus state = new();
     private readonly List<Button> sendButtons = [];
     private ReceiverLink? link;
     private WebRemoteServer? webServer;
@@ -204,19 +203,10 @@ internal sealed class ReceiverWindow : Form
         }
     }
 
-    private Task<RemoteSnapshot> WebSnapshot() => OnUi(() => new RemoteSnapshot(
-        link is not null,
-        simulation ? "Demo mode" : link is null ? "Disconnected" : $"{ports.SelectedItem}",
-        state.GetValueOrDefault("PW", "—"),
-        state.GetValueOrDefault("ZM", "—"),
-        state.GetValueOrDefault("SI", "—"),
-        state.GetValueOrDefault("MV", "—"),
-        state.GetValueOrDefault("MU", "—"),
-        state.GetValueOrDefault("MS", "—"),
-        state.GetValueOrDefault("Z2 power", "—"),
-        state.GetValueOrDefault("Z2 input", "—"),
-        state.GetValueOrDefault("Z2 volume", "—"),
-        state.GetValueOrDefault("Z2 mute", "—")));
+    private Task<RemoteSnapshot> WebSnapshot() => OnUi(Snapshot);
+
+    private RemoteSnapshot Snapshot() => state.Snapshot(
+        link is not null, link is null ? "Disconnected" : simulation ? "Demo mode" : $"{ports.SelectedItem}");
 
     private Task SendFromWeb(string command) => OnUi(async () =>
     {
@@ -435,7 +425,7 @@ internal sealed class ReceiverWindow : Form
         refreshing = true;
         try
         {
-            foreach (var query in StatusQueries)
+            foreach (var query in ReceiverStatus.Queries)
             {
                 if (current != link) break;
                 await current.Send(query);
@@ -453,37 +443,16 @@ internal sealed class ReceiverWindow : Form
         var preview = line.Length > 85 ? line[..85] + "…" : line;
         reply.Text = $"Latest reply   {preview}";
         if (!simulation) connection.Text = $"{ports.SelectedItem} · receiver responded";
-        if (line.Length < 3) return;
-        var prefix = line[..2];
-        var value = line[2..];
-        if (prefix == "Z2")
-        {
-            if (value is "ON" or "OFF") state["Z2 power"] = value;
-            else if (value is "MUON" or "MUOFF") state["Z2 mute"] = value[2..];
-            else if (Volume(value) is { } volume) state["Z2 volume"] = volume;
-            else state["Z2 input"] = value;
-        }
-        else if (prefix == "MV" && Volume(value) is { } volume) state[prefix] = volume;
-        else if (prefix is "PW" or "ZM" or "SI" or "MU" || prefix == "MS" && !value.StartsWith("USER", StringComparison.Ordinal))
-            state[prefix] = value.TrimEnd();
+        state.Record(line);
         UpdateStatus();
-    }
-
-    internal static string? Volume(string code)
-    {
-        if (code == "99") return "minimum";
-        if (code.Length is not (2 or 3) || code.Length == 3 && code[2] != '5' ||
-            !int.TryParse(code.AsSpan(0, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var whole) ||
-            whole > 98 || whole == 98 && code.Length == 3) return null;
-        return $"{whole - 80 + (code.Length == 3 ? 0.5 : 0):0.0} dB";
     }
 
     private void UpdateStatus()
     {
-        string Get(string key) => state.GetValueOrDefault(key, "—");
-        dashboardVolume.Text = Get("MV");
-        mainStatus.Text = $"Receiver {Get("PW")}     Main {Get("ZM")}     Input {Get("SI")}     Volume {Get("MV")}     Mute {Get("MU")}     {Get("MS")}";
-        zoneStatus.Text = $"Zone 2 {Get("Z2 power")}     Input {Get("Z2 input")}     Volume {Get("Z2 volume")}     Mute {Get("Z2 mute")}";
+        var status = Snapshot();
+        dashboardVolume.Text = status.Volume;
+        mainStatus.Text = $"Receiver {status.ReceiverPower}     Main {status.MainPower}     Input {status.Input}     Volume {status.Volume}     Mute {status.Mute}     {status.SoundMode}";
+        zoneStatus.Text = $"Zone 2 {status.Zone2Power}     Input {status.Zone2Input}     Volume {status.Zone2Volume}     Mute {status.Zone2Mute}";
     }
 
     private void ShowError(string message)

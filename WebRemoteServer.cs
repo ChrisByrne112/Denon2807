@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Denon2807;
 
@@ -41,6 +42,8 @@ internal sealed class WebRemoteServer : IDisposable
     public async Task StartAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
+        // Request-start logs can include the access key from the phone URL.
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.WebHost.UseUrls($"http://0.0.0.0:{Port}");
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
@@ -69,8 +72,11 @@ internal sealed class WebRemoteServer : IDisposable
         });
 
         await app.StartAsync();
-        PhoneUrl = $"http://{FindLanAddress()}:{Port}/?key={accessKey}";
+        PhoneUrl = $"http://{FindLanAddress()}:{Port}/?key={Uri.EscapeDataString(accessKey)}";
     }
+
+    public Task WaitForShutdownAsync() =>
+        (app ?? throw new InvalidOperationException("The web server has not started.")).WaitForShutdownAsync();
 
     private bool Authorised(HttpContext context) =>
         CryptographicOperations.FixedTimeEquals(
@@ -89,14 +95,25 @@ internal sealed class WebRemoteServer : IDisposable
 
     private static string LoadAccessKey()
     {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Denon2807");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify), "Denon2807");
         var path = Path.Combine(folder, "web-access-key.txt");
         try
         {
             if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: >= 24 } saved) return saved;
             Directory.CreateDirectory(folder);
             var created = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-            File.WriteAllText(path, created);
+            if (OperatingSystem.IsWindows()) File.WriteAllText(path, created);
+            else
+            {
+                using var writer = new StreamWriter(path, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+                });
+                writer.Write(created);
+            }
             return created;
         }
         catch

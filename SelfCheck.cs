@@ -19,8 +19,8 @@ internal static class SelfCheck
         Require(Catalog.Tune(101.5m, "FM") == "TF010150", "FM wire format");
         Require(Catalog.Tune(1050, "AM") == "TF105000", "AM wire format");
         Require(Catalog.Tune(1, "XM") == "TFXM001", "XM wire format");
-        Require(ReceiverWindow.Volume("795") == $"{-0.5:0.0} dB", "Half-step volume decoding");
-        Require(ReceiverWindow.Volume("99") == "minimum", "Minimum volume decoding");
+        Require(ReceiverStatus.Volume("795") == $"{-0.5:0.0} dB", "Half-step volume decoding");
+        Require(ReceiverStatus.Volume("99") == "minimum", "Minimum volume decoding");
 
         using var demo = new ReceiverLink(null);
         var events = new List<string>();

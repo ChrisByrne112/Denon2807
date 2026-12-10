@@ -20,6 +20,50 @@ The long key in the URL is generated on first run and prevents devices without t
 
 Windows may ask whether to allow network access the first time the app starts. Allow access on **Private networks** so a phone on the same Wi-Fi can connect. If the PC changes network or IP address, restart the app to refresh the displayed URL.
 
+## Raspberry Pi Zero 2 W
+
+The headless Pi build serves the same phone remote on port 2807 and talks to the receiver over USB serial. Use **Raspberry Pi OS Lite (64-bit)** on the Pi Zero 2 W.
+
+### Prepare the Pi
+
+You need a Pi Zero 2 W, a microSD card (8 GB minimum for Lite, 16 GB recommended), a 5 V / 2.5 A micro-USB power supply, a micro-USB OTG adapter and a USB-to-RS-232 adapter. The GPIO header is optional.
+
+1. In [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html), write **Raspberry Pi OS Lite (64-bit)** to the microSD card. In Imager's customisation settings, choose a hostname such as `denon-pi`, set a username and password, configure a 2.4 GHz Wi-Fi network and enable SSH.
+2. Insert the card. Connect the power supply to **PWR IN** and the OTG adapter to the other micro-USB port labelled **USB**. Plug the USB-to-RS-232 adapter into the OTG adapter and connect it to the Denon's rear RS-232C port using the same straight-through RS-232 connection as on Windows.
+3. After the Pi joins the network, connect from a computer with `ssh your-username@denon-pi.local`. Substitute the username from Imager. If the hostname doesn't resolve, use the Pi's IP address from your router.
+4. On the Pi, check that the USB adapter appears as a serial device:
+
+   ```bash
+   ls /dev/serial/by-id/ /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
+   ```
+
+   Use the `/dev/serial/by-id/` path when one is available, as it identifies the adapter across reboots. The AVR-2807 uses 9600 baud, 8 data bits, no parity, one stop bit and no flow control. If the device appears but your account can't open it, check its permissions with `ls -l`. If the device belongs to the `dialout` group, run `sudo usermod -aG dialout "$USER"` and reconnect over SSH before retrying.
+
+### Build and copy it to the Pi
+
+On your PC, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). From the repository root in PowerShell, publish for Linux ARM64 and copy the whole output folder over SSH:
+
+```powershell
+dotnet publish .\Pi\Denon2807.Pi.csproj -c Release -r linux-arm64 --self-contained true -o .\bin\publish-pi
+scp -r .\bin\publish-pi your-username@denon-pi.local:~/
+```
+
+The publish folder includes the .NET runtime. The Pi still needs the native libraries listed in [Microsoft's Debian dependency guide](https://learn.microsoft.com/dotnet/core/install/linux-debian#dependencies) for its OS version.
+
+### Run the phone remote
+
+In your SSH session on the Pi, make the program executable and start it. Replace `/dev/ttyUSB0` with the device path you found above.
+
+```bash
+cd ~/publish-pi
+chmod +x ./Denon2807.Pi
+./Denon2807.Pi --port /dev/ttyUSB0
+```
+
+Open the full **Phone URL** printed in the terminal, including its access key, from a phone on the same network. Keep the SSH session open while the server runs in the foreground. Press **Ctrl+C** to stop it. Keep the Pi powered independently if you want the phone remote to be available while the amp is in standby. Keep port 2807 on your trusted local network.
+
+To try the phone remote without the amp, run `./Denon2807.Pi --demo` instead. Use `--check` for the command self-check or `--web-check` to test the page and authenticated API. Stop any running copy before using `--web-check` because it also listens on port 2807.
+
 ## Screens
 
 | Screen | Controls |
