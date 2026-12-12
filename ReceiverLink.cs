@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Ports;
 using System.Text;
 
@@ -19,6 +20,8 @@ internal sealed class ReceiverLink : IDisposable
         ["SI"] = "DVD", ["MS"] = "STEREO", ["Z2MU"] = "OFF", ["Z2"] = "OFF",
         ["Z2 source"] = "CD", ["Z2 volume"] = "40"
     };
+    private readonly Dictionary<string, string> demoLevels =
+        Catalog.Channels.ToDictionary(channel => channel.Code, _ => "50");
 
     public event Action<string, string>? Traffic;
 
@@ -114,6 +117,7 @@ internal sealed class ReceiverLink : IDisposable
 
     private void Simulate(string command)
     {
+        if (command.StartsWith("CV", StringComparison.Ordinal) && SimulateChannelLevel(command)) return;
         var key = demo.Keys.OrderByDescending(x => x.Length)
             .FirstOrDefault(prefix => command.StartsWith(prefix, StringComparison.Ordinal));
         if (key is null || command.StartsWith("MSUSER", StringComparison.Ordinal))
@@ -144,6 +148,33 @@ internal sealed class ReceiverLink : IDisposable
             demo["ZM"] = command == "PWON" ? "ON" : "OFF";
             Traffic?.Invoke("RX", "ZM" + demo["ZM"]);
         }
+    }
+
+    private bool SimulateChannelLevel(string command)
+    {
+        if (command == "CV?")
+        {
+            foreach (var (name, code) in demoLevels)
+                Traffic?.Invoke("RX", $"CV{name} {code}");
+            return true;
+        }
+
+        var separator = command.IndexOf(' ');
+        if (separator < 0) return false;
+        var channel = command[2..separator];
+        var value = command[(separator + 1)..];
+        if (!demoLevels.TryGetValue(channel, out var current)) return false;
+        if (value is "UP" or "DOWN")
+        {
+            var currentLevel = ReceiverStatus.ChannelLevel(current) ?? -12;
+            var encoded = 50 + Math.Clamp(currentLevel + (value == "UP" ? 0.5m : -0.5m), -12, 12);
+            var whole = Math.Floor(encoded);
+            value = whole.ToString("00", CultureInfo.InvariantCulture) + (encoded == whole ? "" : "5");
+        }
+        if (ReceiverStatus.ChannelLevel(value) is null && !(channel == "SW" && value == "00")) return false;
+        demoLevels[channel] = value;
+        Traffic?.Invoke("RX", $"CV{channel} {value}");
+        return true;
     }
 
     public void Dispose()

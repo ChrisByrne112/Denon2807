@@ -23,6 +23,19 @@ internal static class Catalog
     private const string Video = "DVD|VDP|TV|DBS|VCR-1|VCR-2|V.AUX|SOURCE";
     private const string Steps = "Volume up=UP|Volume down=DOWN";
 
+    public static readonly (string Code, string Label)[] Channels =
+    [
+        ("FL", "Front left"), ("FR", "Front right"), ("C", "Centre"),
+        ("SW", "Subwoofer"), ("SL", "Surround left"), ("SR", "Surround right"),
+        ("SBL", "Surround back left"), ("SBR", "Surround back right"), ("SB", "Surround back (single)")
+    ];
+
+    public static readonly ControlSpec[] ChannelLevels = Channels.Select(channel => new ControlSpec(channel.Label,
+        Choices($"CV{channel.Code} ", Steps + (channel.Code == "SW" ? "|Off (Direct mode)=00" : ""))
+            .Concat(Levels($"CV{channel.Code} ", -12, 12, 50, true)).ToArray(), "CV?")).ToArray();
+
+    public static readonly ControlSpec SoundMode = Options("Surround mode", "MS", "DIRECT|PURE DIRECT|STEREO|MULTI CH IN|MULTI CH DIRECT|MULTI CH PURE D|DOLBY PRO LOGIC|DOLBY PL2|DOLBY PL2X|DOLBY DIGITAL|DOLBY D EX|DTS NEO:6|DTS SURROUND|DTS ES DSCRT6.1|DTS ES MTRX6.1|WIDE SCREEN|5CH STEREO|7CH STEREO|SUPER STADIUM|ROCK ARENA|JAZZ CLUB|CLASSIC CONCERT|MONO MOVIE|MATRIX|VIDEO GAME|VIRTUAL", "MS?");
+
     public static readonly Section[] Sections =
     [
         new("Main zone", [
@@ -33,14 +46,7 @@ internal static class Catalog
                 Levels("MV", -80, 18, 80, true)).ToArray(), "MV?"),
             Options("Output mute", "MU", "Mute=ON|Unmute=OFF", "MU?")
         ]),
-        new("Channel levels", [
-            .. new[] { ("FL", "Front left"), ("FR", "Front right"), ("C", "Centre"),
-                ("SW", "Subwoofer"), ("SL", "Surround left"), ("SR", "Surround right"),
-                ("SBL", "Surround back left"), ("SBR", "Surround back right"), ("SB", "Surround back (single)") }
-                .Select(channel => new ControlSpec(channel.Item2,
-                    Choices($"CV{channel.Item1} ", Steps + (channel.Item1 == "SW" ? "|Off (Direct mode)=00" : ""))
-                        .Concat(Levels($"CV{channel.Item1} ", -12, 12, 50, true)).ToArray(), "CV?"))
-        ]),
+        new("Channel levels", ChannelLevels),
         new("Zone 2", [
             Options("Zone 2 power", "Z2", "On=ON|Off=OFF", "Z2?"),
             Options("Zone 2 input", "Z2", Inputs + "|Follow main input=SOURCE", "Z2?"),
@@ -55,7 +61,7 @@ internal static class Catalog
             Options("Video source", "SV", Video, "SV?")
         ]),
         new("Surround and speakers", [
-            Options("Surround mode", "MS", "DIRECT|PURE DIRECT|STEREO|MULTI CH IN|MULTI CH DIRECT|MULTI CH PURE D|DOLBY PRO LOGIC|DOLBY PL2|DOLBY PL2X|DOLBY DIGITAL|DOLBY D EX|DTS NEO:6|DTS SURROUND|DTS ES DSCRT6.1|DTS ES MTRX6.1|WIDE SCREEN|5CH STEREO|7CH STEREO|SUPER STADIUM|ROCK ARENA|JAZZ CLUB|CLASSIC CONCERT|MONO MOVIE|MATRIX|VIDEO GAME|VIRTUAL", "MS?"),
+            SoundMode,
             Options("User presets", "MS", "Recall 1=USER1|Recall 2=USER2|Recall 3=USER3|Save to 1=USER1 MEMORY|Save to 2=USER2 MEMORY|Save to 3=USER3 MEMORY", "MSUSER ?"),
             Options("Tone defeat", "PSTONE DEFEAT ", "ON|OFF", "PSTONE DEFEAT ?"),
             Options("Surround back mode", "PSSB:", "MTRX ON|NON MTRX|PL2X CINEMA|PL2X MUSIC|OFF", "PSSB: ?"),
