@@ -15,7 +15,8 @@ namespace Denon2807;
 internal sealed record RemoteSnapshot(
     bool Connected, string Connection, string ReceiverPower, string MainPower,
     string Input, string Volume, string Mute, string SoundMode,
-    string Zone2Power, string Zone2Input, string Zone2Volume, string Zone2Mute);
+    string Zone2Power, string Zone2Input, string Zone2Volume, string Zone2Mute,
+    IReadOnlyDictionary<string, string> ChannelLevels);
 
 internal sealed record RemoteCommandRequest(string? Command);
 
@@ -49,7 +50,8 @@ internal sealed class WebRemoteServer : IDisposable
             options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
         app = builder.Build();
 
-        app.MapGet("/", () => Results.Content(Page, "text/html; charset=utf-8"));
+        var phonePage = BuildPage();
+        app.MapGet("/", () => Results.Content(phonePage, "text/html; charset=utf-8"));
         app.MapGet("/api/status", async (HttpContext context) =>
         {
             if (!Authorised(context)) return Results.Unauthorized();
@@ -143,6 +145,38 @@ internal sealed class WebRemoteServer : IDisposable
         app.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
+    private static string BuildPage() => Page
+        .Replace("{{SOUND_MODES}}", Options(Catalog.SoundMode.Choices), StringComparison.Ordinal)
+        .Replace("{{CHANNELS}}", Options(Catalog.Channels.Select(channel => new Choice(channel.Label, channel.Code))),
+            StringComparison.Ordinal)
+        .Replace("{{CHANNEL_FORMS}}", string.Concat(Catalog.Channels.Zip(Catalog.ChannelLevels, ChannelForm)),
+            StringComparison.Ordinal);
+
+    private static string Options(IEnumerable<Choice> choices) => string.Concat(choices.Select(choice =>
+        $"<option value=\"{WebUtility.HtmlEncode(choice.Wire)}\">{WebUtility.HtmlEncode(choice.Label)}</option>"));
+
+    private static string ChannelForm((string Code, string Label) channel, ControlSpec control)
+    {
+        var code = channel.Code;
+        var label = WebUtility.HtmlEncode(channel.Label);
+        return $"""
+          <form data-catalog-command data-channel="{code}" hidden>
+            <div class="level-status">Reported level <output data-level="{code}">—</output></div>
+            <div class="row">
+              <button type="button" data-command="CV{code} DOWN" aria-label="Lower {label} level">−</button>
+              <button type="button" data-command="CV{code} UP" aria-label="Raise {label} level">+</button>
+            </div>
+            <div class="apply-row">
+              <select required aria-label="Set {label} level">
+                <option value="">Choose level…</option>
+                {Options(control.Choices.Where(choice => !choice.Wire.EndsWith("UP") && !choice.Wire.EndsWith("DOWN")))}
+              </select>
+              <button type="submit">Apply</button>
+            </div>
+          </form>
+        """;
+    }
+
     private const string Page = """
 <!doctype html>
 <html lang="en">
@@ -162,6 +196,9 @@ internal sealed class WebRemoteServer : IDisposable
     button,select{min-height:52px;border:0;border-radius:14px;background:#1c4650;color:var(--ink);font:600 1rem system-ui;padding:10px}button:active{transform:scale(.97);background:#28707a}button.primary{background:var(--accent);color:#06242a}button.danger{color:#ffd5d0}
     select{width:100%;margin-top:10px}.status{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;margin-top:14px}.status div:nth-child(even){text-align:right;font-weight:650}
     #message{min-height:22px;text-align:center;color:var(--danger);font-size:.9rem;margin:10px}.offline{opacity:.55;pointer-events:none}
+    .apply-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:10px}
+    .apply-row select{margin:0}.level-status{display:flex;justify-content:space-between;gap:10px;margin-top:12px}
+    .channel-card summary{cursor:pointer;min-height:36px;display:list-item}
   </style>
 </head>
 <body><main>
@@ -177,19 +214,46 @@ internal sealed class WebRemoteServer : IDisposable
     <div class="row"><button data-command="ZMON">Zone on</button><button data-command="ZMOFF">Zone off</button></div>
     <div class="row"><button data-command="MUOFF">Unmute</button><button data-refresh>Refresh status</button></div>
     <div class="status"><div>Input</div><div id="input">—</div><div>Power</div><div id="power">—</div><div>Sound</div><div id="sound">—</div><div>Mute</div><div id="mute">—</div></div>
+    <form class="apply-row" data-catalog-command>
+      <select required aria-label="Sound mode"><option value="">Choose sound mode…</option>{{SOUND_MODES}}</select>
+      <button type="submit">Apply</button>
+    </form>
   </section>
+  <details class="card controls channel-card">
+    <summary>Channel levels</summary>
+    <select id="channel" aria-label="Speaker channel">{{CHANNELS}}</select>
+    {{CHANNEL_FORMS}}
+  </details>
   <section class="card controls">
     <div class="label">Zone 2</div><div class="row"><button data-command="Z2ON">Power on</button><button data-command="Z2OFF">Power off</button></div>
     <div class="row three"><button data-command="Z2DOWN">−</button><button data-command="Z2MUON">Mute</button><button data-command="Z2UP">+</button></div>
     <div class="status"><div>Input</div><div id="z2input">—</div><div>Volume</div><div id="z2volume">—</div><div>Power</div><div id="z2power">—</div><div>Mute</div><div id="z2mute">—</div></div>
   </section>
-  <div id="message"></div>
+  <div id="message" role="status"></div>
 </main><script>
 const queryKey=new URLSearchParams(location.search).get('key');if(queryKey)localStorage.setItem('denonKey',queryKey);const key=queryKey||localStorage.getItem('denonKey')||'';
 const message=document.querySelector('#message');const controls=document.querySelectorAll('.controls,.hero');
-async function api(path,options={}){options.headers={...(options.headers||{}),'X-Denon-Key':key};const response=await fetch(path,options);if(!response.ok){let detail='';try{detail=(await response.json()).error}catch{}throw new Error(response.status===401?'Open the complete phone URL shown in the PC app.':detail||`Request failed (${response.status})`)}return response}
+async function api(path,options={}){options.headers={...(options.headers||{}),'X-Denon-Key':key};const response=await fetch(path,options);if(!response.ok){let detail='';try{detail=(await response.json()).error}catch{}throw new Error(response.status===401?'Open the complete phone URL shown in the app or Pi terminal.':detail||`Request failed (${response.status})`)}return response}
 async function command(value){try{message.textContent='';await api('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:value})});setTimeout(load,300)}catch(error){message.textContent=error.message}}
-async function load(){try{const status=await (await api('/api/status')).json();document.querySelector('#connection').textContent=status.connection;controls.forEach(x=>x.classList.toggle('offline',!status.connected));for(const [id,value] of Object.entries({volume:status.volume,input:status.input,power:status.mainPower,sound:status.soundMode,mute:status.mute,z2input:status.zone2Input,z2volume:status.zone2Volume,z2power:status.zone2Power,z2mute:status.zone2Mute}))document.querySelector('#'+id).textContent=value;message.textContent=''}catch(error){message.textContent=error.message;document.querySelector('#connection').textContent='Unavailable'}}
+async function load(){try{const status=await (await api('/api/status')).json();document.querySelector('#connection').textContent=status.connection;controls.forEach(x=>x.classList.toggle('offline',!status.connected));for(const [id,value] of Object.entries({volume:status.volume,input:status.input,power:status.mainPower,sound:status.soundMode,mute:status.mute,z2input:status.zone2Input,z2volume:status.zone2Volume,z2power:status.zone2Power,z2mute:status.zone2Mute}))document.querySelector('#'+id).textContent=value;updateChannelLevels(status.channelLevels)}catch(error){message.textContent=error.message;document.querySelector('#connection').textContent='Unavailable'}}
+const channel = document.querySelector('#channel');
+const channelForms = document.querySelectorAll('[data-channel]');
+function showChannel() {
+    for (const form of channelForms) form.hidden = form.dataset.channel !== channel.value;
+}
+function updateChannelLevels(levels) {
+    for (const output of document.querySelectorAll('[data-level]'))
+        output.textContent = levels[output.dataset.level] ?? '—';
+}
+channel.addEventListener('change', showChannel);
+showChannel();
+for (const form of document.querySelectorAll('[data-catalog-command]')) {
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const choice = form.querySelector('select').value;
+        if (choice) command(choice);
+    });
+}
 document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>command(button.dataset.command)));
 document.querySelector('#source').addEventListener('change',event=>{if(event.target.value)command('SI'+event.target.value)});
 document.querySelector('[data-refresh]').addEventListener('click',async()=>{try{await api('/api/refresh',{method:'POST'});setTimeout(load,500)}catch(error){message.textContent=error.message}});
